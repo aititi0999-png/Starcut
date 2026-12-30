@@ -39,6 +39,12 @@ jobs:
           sed -n '1,260p' _source/VideoStarAndroid/app/src/main/java/com/example/videostar/engine/ProjectModel.kt
           echo '--- ANIMATION MODEL ---'
           sed -n '1,240p' _source/VideoStarAndroid/app/src/main/java/com/example/videostar/AnimationModel.kt
+          echo '--- PROJECT STORE ---'
+          sed -n '1,260p' _source/VideoStarAndroid/app/src/main/java/com/example/videostar/engine/ProjectStore.kt
+          echo '--- MAIN ACTIVITY ---'
+          sed -n '1,300p' _source/VideoStarAndroid/app/src/main/java/com/example/videostar/MainActivity.kt
+          echo '--- GPU PREVIEW ---'
+          sed -n '1,260p' _source/VideoStarAndroid/app/src/main/java/com/example/videostar/engine/GpuEffectPreview.kt
       - name: Apply timeline effect export implementation
         shell: bash
         run: |
