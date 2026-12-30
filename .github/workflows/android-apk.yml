@@ -46,6 +46,21 @@ jobs:
           p = Path("app/build.gradle.kts")
           s = p.read_text()
           if "sourceCompatibility = JavaVersion.VERSION_17" not in s:
+              m = re.search(r"(?m)^android\\s*\\{", s)
+              if not m:
+                  raise SystemExit("Could not locate android { block")
+              depth = 0
+              close = None
+              for i in range(m.end() - 1, len(s)):
+                  if s[i] == "{":
+                      depth += 1
+                  elif s[i] == "}":
+                      depth -= 1
+                      if depth == 0:
+                          close = i
+                          break
+              if close is None:
+                  raise SystemExit("Unbalanced android { block")
               config = """
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -54,12 +69,9 @@ jobs:
               kotlinOptions {
                   jvmTarget = "17"
               }
-          """
-              pattern = r"\n}\s*\n\ndependencies\s*\{"
-              s2, count = re.subn(pattern, "\\n" + config + "}\n\ndependencies {", s, count=1)
-              if count != 1:
-                  raise SystemExit("Could not locate the end of the Android DSL block")
-              p.write_text(s2)
+              """
+              s = s[:close] + config + s[close:]
+              p.write_text(s)
           PY
 
       - name: Set up JDK 17
