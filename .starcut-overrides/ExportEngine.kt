@@ -16,8 +16,10 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import java.io.File
+import kotlin.math.PI
+import kotlin.math.sin
 
-/** Encodes supported timeline effects into the actual MP4 stream. */
+/** Timeline-aware export for the effect types currently represented by ClipLayer. */
 @UnstableApi
 class ExportEngine(private val context: Context) {
     fun export1080p(source: Uri, effectIds: List<String>, callback: (Result<File>) -> Unit): File =
@@ -26,32 +28,24 @@ class ExportEngine(private val context: Context) {
     fun exportProject(source: Uri, project: EditProject, callback: (Result<File>) -> Unit): File =
         export(source, project.layers, emptyList(), callback)
 
-    private fun export(
-        source: Uri,
-        layers: List<ClipLayer>,
-        legacyEffectIds: List<String>,
-        callback: (Result<File>) -> Unit
-    ): File {
+    private fun export(source: Uri, layers: List<ClipLayer>, legacyEffectIds: List<String>, callback: (Result<File>) -> Unit): File {
         val output = File(context.getExternalFilesDir(null), "StarCut_${System.currentTimeMillis()}.mp4")
-        val videoEffects = mutableListOf<Effect>()
-        videoEffects += Presentation.createForWidthAndHeight(1920, 1080, Presentation.LAYOUT_SCALE_TO_FIT)
+        val effects = mutableListOf<Effect>()
+        effects += Presentation.createForWidthAndHeight(1920, 1080, Presentation.LAYOUT_SCALE_TO_FIT)
+        val ids = legacyEffectIds + layers.map { it.title.lowercase().replace(' ', '_') }
+        if (ids.any { it in setOf("mono", "grayscale", "comic", "manga") }) effects += RgbFilter.createGrayscaleFilter()
+        if ("invert" in ids) effects += RgbFilter.createInvertedFilter()
 
-        val effectIds = legacyEffectIds + layers.mapNotNull { it.effectId }
-        if (effectIds.any { it == "mono" || it == "comic" || it == "manga" }) {
-            videoEffects += RgbFilter.createGrayscaleFilter()
+        val transforms = layers.filter { layer ->
+            layer.visible && layer.durationMs > 0 &&
+                layer.title.lowercase().replace(' ', '_') in setOf(
+                    "shake", "zoom_in", "zoom_out", "rotate", "spin", "mirror_x", "mirror_y", "flip_x", "flip_y"
+                )
         }
-        if ("invert" in effectIds) videoEffects += RgbFilter.createInvertedFilter()
+        if (transforms.isNotEmpty()) effects += timelineTransform(transforms)
 
-        val transformLayers = layers.filter {
-            it.visible && it.durationMs > 0 && it.effectId in setOf(
-                "shake", "zoom_in", "zoom_out", "rotate", "spin", "mirror_x", "mirror_y", "flip_x", "flip_y"
-            )
-        }
-        if (transformLayers.isNotEmpty()) videoEffects += timelineTransform(transformLayers)
-
-        val editedItem = EditedMediaItem.Builder(MediaItem.fromUri(source))
-            .setEffects(Effects(emptyList(), videoEffects))
-            .build()
+        val item = EditedMediaItem.Builder(MediaItem.fromUri(source))
+            .setEffects(Effects(emptyList(), effects)).build()
         val transformer = Transformer.Builder(context)
             .setVideoMimeType(MimeTypes.VIDEO_H264)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
@@ -59,70 +53,45 @@ class ExportEngine(private val context: Context) {
                 override fun onCompleted(composition: androidx.media3.transformer.Composition, exportResult: ExportResult) {
                     callback(Result.success(output))
                 }
-                override fun onError(
-                    composition: androidx.media3.transformer.Composition,
-                    exportResult: ExportResult,
-                    exportException: ExportException
-                ) {
+                override fun onError(composition: androidx.media3.transformer.Composition, exportResult: ExportResult, exportException: ExportException) {
                     output.delete()
                     callback(Result.failure(exportException))
                 }
             }).build()
-        transformer.start(editedItem, output.absolutePath)
+        transformer.start(item, output.absolutePath)
         return output
     }
 
-    /**
-     * Evaluates geometric timeline effects at the exact encoded frame timestamp.
-     * This keeps keyframed transforms in the MP4 output instead of applying them
-     * only to a still preview frame.
-     */
     private fun timelineTransform(layers: List<ClipLayer>): MatrixTransformation =
         object : MatrixTransformation {
             override fun getMatrix(presentationTimeUs: Long): Matrix {
-                val timelineMs = presentationTimeUs / 1_000L
+                val timeMs = presentationTimeUs / 1_000L
                 val combined = Matrix()
                 layers.forEach { layer ->
-                    if (timelineMs < layer.startMs || timelineMs > layer.endMs) return@forEach
+                    if (timeMs < layer.startMs || timeMs > layer.endMs) return@forEach
                     val duration = (layer.endMs - layer.startMs).coerceAtLeast(1L)
-                    val progress = ((timelineMs - layer.startMs).toFloat() / duration).coerceIn(0f, 1f)
-                    val p = layer.effectParams
-                    val intensity = (p["intensity"] ?: .7f).coerceIn(0f, 2f)
+                    val progress = ((timeMs - layer.startMs).toFloat() / duration).coerceIn(0f, 1f)
                     val envelope = if (layer.keyframes.isNotEmpty()) {
-                        CurveMath.value(layer.keyframes, timelineMs - layer.startMs).coerceIn(0f, 1f)
-                    } else {
-                        (kotlin.math.sin(progress * Math.PI).toFloat()).coerceAtLeast(0f)
-                    }
+                        CurveMath.value(layer.keyframes, timeMs - layer.startMs).coerceIn(0f, 1f)
+                    } else sin(progress * PI).toFloat().coerceAtLeast(0f)
+                    val id = layer.title.lowercase().replace(' ', '_')
                     val transform = Matrix()
-                    when (layer.effectId) {
+                    when (id) {
                         "shake" -> {
-                            val settings = ShakeSettings(
-                                strength = p["strength"] ?: .55f,
-                                frequencyHz = p["frequencyHz"] ?: 8f,
-                                rotationDegrees = p["rotationDegrees"] ?: 2f,
-                                zoom = p["zoom"] ?: .035f,
-                                horizontal = p["horizontal"] ?: 1f,
-                                vertical = p["vertical"] ?: 1f,
-                                seed = p["seed"] ?: 1f
-                            )
-                            val sample = ShakeEngine.sample(timelineMs - layer.startMs, settings)
-                            val scale = 1f + (sample.scale - 1f) * envelope
-                            transform.setScale(scale, scale)
-                            transform.postRotate(sample.rotationDegrees * envelope)
-                            transform.postTranslate(sample.translateX * envelope, sample.translateY * envelope)
+                            val phase = timeMs.toDouble() * (2.0 * PI * 8.0 / 1000.0)
+                            transform.setScale(1.025f, 1.025f)
+                            transform.postRotate((sin(phase * .73) * 2.0 * envelope).toFloat())
+                            transform.postTranslate((sin(phase) * 18.0 * envelope).toFloat(), (sin(phase * 1.31) * 14.0 * envelope).toFloat())
                         }
                         "zoom_in" -> {
-                            val scale = 1f + (p["amount"] ?: .35f) * progress * intensity
+                            val scale = 1f + .35f * progress * envelope
                             transform.setScale(scale, scale)
                         }
                         "zoom_out" -> {
-                            val scale = 1f + (p["amount"] ?: .35f) * (1f - progress) * intensity
+                            val scale = 1f + .35f * (1f - progress) * envelope
                             transform.setScale(scale, scale)
                         }
-                        "rotate", "spin" -> {
-                            val degrees = (p["degrees"] ?: 360f) * progress * intensity
-                            transform.postRotate(degrees)
-                        }
+                        "rotate", "spin" -> transform.postRotate(360f * progress * envelope)
                         "mirror_x", "flip_x" -> transform.setScale(-1f, 1f)
                         "mirror_y", "flip_y" -> transform.setScale(1f, -1f)
                     }
