@@ -33,6 +33,12 @@ jobs:
           test -f app/build.gradle.kts
           test -f gradle/libs.versions.toml || true
 
+      - name: Inspect project model for editor integration
+        shell: bash
+        run: |
+          sed -n '1,260p' _source/VideoStarAndroid/app/src/main/java/com/example/videostar/engine/ProjectModel.kt
+          echo '--- ANIMATION MODEL ---'
+          sed -n '1,240p' _source/VideoStarAndroid/app/src/main/java/com/example/videostar/AnimationModel.kt
       - name: Apply timeline effect export implementation
         shell: bash
         run: |
