@@ -32,7 +32,7 @@ class ExportEngine(private val context: Context) {
         val output = File(context.getExternalFilesDir(null), "StarCut_${System.currentTimeMillis()}.mp4")
         val effects = mutableListOf<Effect>()
         effects += Presentation.createForWidthAndHeight(1920, 1080, Presentation.LAYOUT_SCALE_TO_FIT)
-        val ids = legacyEffectIds + layers.map { it.title.lowercase().replace(' ', '_') }
+        val ids = legacyEffectIds + layers.map { it.name.lowercase().replace(' ', '_') }
         if (ids.any { it in setOf("mono", "grayscale", "comic", "manga") }) effects += RgbFilter.createGrayscaleFilter()
         if ("invert" in ids) effects += RgbFilter.createInvertedFilter()
 
