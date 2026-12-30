@@ -46,7 +46,7 @@ jobs:
           s = p.read_text()
           if "sourceCompatibility = JavaVersion.VERSION_17" not in s:
               marker = "\\n}\\n\\ndependencies {"
-              config = """
+              config = '''
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
@@ -54,7 +54,7 @@ jobs:
               kotlinOptions {
                   jvmTarget = "17"
               }
-          """
+          '''
               if marker not in s:
                   raise SystemExit("Could not locate end of android block")
               s = s.replace(marker, "\\n" + config + "}\\n\\ndependencies {", 1)
