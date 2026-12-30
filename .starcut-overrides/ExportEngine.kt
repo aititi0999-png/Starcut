@@ -38,7 +38,7 @@ class ExportEngine(private val context: Context) {
 
         val transforms = layers.filter { layer ->
             layer.visible && layer.durationMs > 0 &&
-                layer.title.lowercase().replace(' ', '_') in setOf(
+                layer.name.lowercase().replace(' ', '_') in setOf(
                     "shake", "zoom_in", "zoom_out", "rotate", "spin", "mirror_x", "mirror_y", "flip_x", "flip_y"
                 )
         }
@@ -74,7 +74,7 @@ class ExportEngine(private val context: Context) {
                     val envelope = if (layer.keyframes.isNotEmpty()) {
                         CurveMath.value(layer.keyframes, timeMs - layer.startMs).coerceIn(0f, 1f)
                     } else sin(progress * PI).toFloat().coerceAtLeast(0f)
-                    val id = layer.title.lowercase().replace(' ', '_')
+                    val id = layer.name.lowercase().replace(' ', '_')
                     val transform = Matrix()
                     when (id) {
                         "shake" -> {
