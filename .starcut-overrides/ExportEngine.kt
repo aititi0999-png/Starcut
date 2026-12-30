@@ -42,8 +42,12 @@ class ExportEngine(private val context: Context) {
         }
         if ("invert" in effectIds) videoEffects += RgbFilter.createInvertedFilter()
 
-        val shakeLayers = layers.filter { it.visible && it.effectId == "shake" && it.durationMs > 0 }
-        if (shakeLayers.isNotEmpty()) videoEffects += timelineShake(shakeLayers)
+        val transformLayers = layers.filter {
+            it.visible && it.durationMs > 0 && it.effectId in setOf(
+                "shake", "zoom_in", "zoom_out", "rotate", "spin", "mirror_x", "mirror_y", "flip_x", "flip_y"
+            )
+        }
+        if (transformLayers.isNotEmpty()) videoEffects += timelineTransform(transformLayers)
 
         val editedItem = EditedMediaItem.Builder(MediaItem.fromUri(source))
             .setEffects(Effects(emptyList(), videoEffects))
@@ -68,34 +72,60 @@ class ExportEngine(private val context: Context) {
         return output
     }
 
-    /** Evaluates every Shake clip at each encoded frame timestamp. */
-    private fun timelineShake(layers: List<ClipLayer>): MatrixTransformation =
+    /**
+     * Evaluates geometric timeline effects at the exact encoded frame timestamp.
+     * This keeps keyframed transforms in the MP4 output instead of applying them
+     * only to a still preview frame.
+     */
+    private fun timelineTransform(layers: List<ClipLayer>): MatrixTransformation =
         object : MatrixTransformation {
             override fun getMatrix(presentationTimeUs: Long): Matrix {
                 val timelineMs = presentationTimeUs / 1_000L
                 val combined = Matrix()
                 layers.forEach { layer ->
                     if (timelineMs < layer.startMs || timelineMs > layer.endMs) return@forEach
+                    val duration = (layer.endMs - layer.startMs).coerceAtLeast(1L)
+                    val progress = ((timelineMs - layer.startMs).toFloat() / duration).coerceIn(0f, 1f)
                     val p = layer.effectParams
-                    val settings = ShakeSettings(
-                        strength = p["strength"] ?: .55f,
-                        frequencyHz = p["frequencyHz"] ?: 8f,
-                        rotationDegrees = p["rotationDegrees"] ?: 2f,
-                        zoom = p["zoom"] ?: .035f,
-                        horizontal = p["horizontal"] ?: 1f,
-                        vertical = p["vertical"] ?: 1f,
-                        seed = p["seed"] ?: 1f
-                    )
-                    val localMs = (timelineMs - layer.startMs).coerceAtLeast(0L)
-                    val envelope = if (layer.keyframes.isEmpty()) 1f
-                        else CurveMath.value(layer.keyframes, localMs).coerceIn(0f, 1f)
-                    val sample = ShakeEngine.sample(localMs, settings)
+                    val intensity = (p["intensity"] ?: .7f).coerceIn(0f, 2f)
+                    val envelope = if (layer.keyframes.isNotEmpty()) {
+                        CurveMath.value(layer.keyframes, timelineMs - layer.startMs).coerceIn(0f, 1f)
+                    } else {
+                        (kotlin.math.sin(progress * Math.PI).toFloat()).coerceAtLeast(0f)
+                    }
                     val transform = Matrix()
-                    val scale = 1f + (sample.scale - 1f) * envelope
-                    transform.setScale(scale, scale)
-                    transform.postRotate(sample.rotationDegrees * envelope)
-                    // Media3 MatrixTransformation uses normalized device coordinates (-1..1).
-                    transform.postTranslate(sample.translateX * envelope, sample.translateY * envelope)
+                    when (layer.effectId) {
+                        "shake" -> {
+                            val settings = ShakeSettings(
+                                strength = p["strength"] ?: .55f,
+                                frequencyHz = p["frequencyHz"] ?: 8f,
+                                rotationDegrees = p["rotationDegrees"] ?: 2f,
+                                zoom = p["zoom"] ?: .035f,
+                                horizontal = p["horizontal"] ?: 1f,
+                                vertical = p["vertical"] ?: 1f,
+                                seed = p["seed"] ?: 1f
+                            )
+                            val sample = ShakeEngine.sample(timelineMs - layer.startMs, settings)
+                            val scale = 1f + (sample.scale - 1f) * envelope
+                            transform.setScale(scale, scale)
+                            transform.postRotate(sample.rotationDegrees * envelope)
+                            transform.postTranslate(sample.translateX * envelope, sample.translateY * envelope)
+                        }
+                        "zoom_in" -> {
+                            val scale = 1f + (p["amount"] ?: .35f) * progress * intensity
+                            transform.setScale(scale, scale)
+                        }
+                        "zoom_out" -> {
+                            val scale = 1f + (p["amount"] ?: .35f) * (1f - progress) * intensity
+                            transform.setScale(scale, scale)
+                        }
+                        "rotate", "spin" -> {
+                            val degrees = (p["degrees"] ?: 360f) * progress * intensity
+                            transform.postRotate(degrees)
+                        }
+                        "mirror_x", "flip_x" -> transform.setScale(-1f, 1f)
+                        "mirror_y", "flip_y" -> transform.setScale(1f, -1f)
+                    }
                     combined.postConcat(transform)
                 }
                 return combined
