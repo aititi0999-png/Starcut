@@ -45,7 +45,8 @@ jobs:
           import re
           p = Path("app/build.gradle.kts")
           s = p.read_text()
-          config = """
+          if "sourceCompatibility = JavaVersion.VERSION_17" not in s:
+              config = """
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
@@ -54,13 +55,11 @@ jobs:
                   jvmTarget = "17"
               }
           """
-          if "sourceCompatibility = JavaVersion.VERSION_17" not in s:
-              match = re.search(r"(?m)^android\\s*\\{", s)
-              if not match:
-                  raise SystemExit("Could not locate android { block")
-              insert_at = match.end()
-              s = s[:insert_at] + "\\n" + config + s[insert_at:]
-              p.write_text(s)
+              pattern = r"\n}\s*\n\ndependencies\s*\{"
+              s2, count = re.subn(pattern, "\\n" + config + "}\n\ndependencies {", s, count=1)
+              if count != 1:
+                  raise SystemExit("Could not locate the end of the Android DSL block")
+              p.write_text(s2)
           PY
 
       - name: Set up JDK 17
