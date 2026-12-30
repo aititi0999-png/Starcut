@@ -45,15 +45,19 @@ jobs:
           p = Path("app/build.gradle.kts")
           s = p.read_text()
           if "sourceCompatibility = JavaVersion.VERSION_17" not in s:
-              s = s.replace("dependencies {", """compileOptions {
+              marker = "\\n}\\n\\ndependencies {"
+              config = """
+              compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
               }
               kotlinOptions {
                   jvmTarget = "17"
               }
-
-              dependencies {""")
+          """
+              if marker not in s:
+                  raise SystemExit("Could not locate end of android block")
+              s = s.replace(marker, "\\n" + config + "}\\n\\ndependencies {", 1)
               p.write_text(s)
           PY
 
