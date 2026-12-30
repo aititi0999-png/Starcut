@@ -46,7 +46,7 @@ jobs:
           p = Path("app/build.gradle.kts")
           s = p.read_text()
           if "sourceCompatibility = JavaVersion.VERSION_17" not in s:
-              m = re.search(r"(?m)^android\\s*\\{", s)
+              m = re.search(r"(?m)^android\s*\{", s)
               if not m:
                   raise SystemExit("Could not locate android { block")
               depth = 0
