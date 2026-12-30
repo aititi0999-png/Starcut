@@ -42,11 +42,10 @@ jobs:
           python3 .starcut-overrides/apply_export_patch.py
           python3 - <<'PY'
           from pathlib import Path
+          import re
           p = Path("app/build.gradle.kts")
           s = p.read_text()
-          if "sourceCompatibility = JavaVersion.VERSION_17" not in s:
-              marker = "\\n}\\n\\ndependencies {"
-              config = '''
+          config = """
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
@@ -54,10 +53,13 @@ jobs:
               kotlinOptions {
                   jvmTarget = "17"
               }
-          '''
-              if marker not in s:
-                  raise SystemExit("Could not locate end of android block")
-              s = s.replace(marker, "\\n" + config + "}\\n\\ndependencies {", 1)
+          """
+          if "sourceCompatibility = JavaVersion.VERSION_17" not in s:
+              match = re.search(r"(?m)^android\\s*\\{", s)
+              if not match:
+                  raise SystemExit("Could not locate android { block")
+              insert_at = match.end()
+              s = s[:insert_at] + "\\n" + config + s[insert_at:]
               p.write_text(s)
           PY
 
